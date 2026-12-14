@@ -161,10 +161,15 @@ def split_stat_fields(stat: str) -> list[str]:
 def read_exe(raw_pid: int) -> str | None:
     try:
         return os.readlink(f"{PROC_FOLDER}/{raw_pid}/exe")
-    except PermissionError:
-        # When the process belongs to another user
+    except PermissionError, FileNotFoundError:
+        # PermissionError = When the process belongs to another user
         # or for some other reason the permission to read was denied ( kasys runs without root )
-        # we return None instead of error because this happens too often to warn
+
+        # FileNotFoundError = the process has no executable to point to anymore:
+        # a zombie (exited, waiting for its parent to read the exit code) or a
+        # process that exited between reading stat and this readlink.
+        # Both are normal, not errors: no warning, and the process stays in the list.
+        # The front tells the cases apart by uid (own process -> not a permission issue).
         return None
 
 
