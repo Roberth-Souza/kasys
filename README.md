@@ -24,7 +24,7 @@ Black and white, no colors, no noise. Open it, glance, close it.
 ## What it is
 
 kasys is a system viewer for Linux as a
-full-screen overlay. Everything is read straight
+full-screen overlay. Almost everything is read straight
 from `/proc` and `/sys`.
 
 The Overview page shows, in one screen:
@@ -39,6 +39,28 @@ The Overview page shows, in one screen:
 - **System** — hostname, OS, uptime, OS age, shell and your avatar
 
 ---
+
+### Processes page
+
+Every process but the kernel's own threads:
+
+- **Two views** — one row per process, or **Apps**: one row per program, with its processes summed up and listed on a click
+- **Search, filter, sort** — by name, PID or command line; by user; by any column
+- **Details** — CPU, memory, threads and start time, 60s graphs of that process alone, executable, parent and command line
+- **End process / End app** — asks for confirmation, then asks the program to close (`SIGTERM`) and forces it (`SIGKILL`) if it is still running 5 seconds later. Only your own processes
+
+### Hardware page
+
+The physical parts, one drawing for each:
+
+- **Processor** — model, cores / threads, clock driver, power profile, temperature, clock
+- **Graphics** — model, VRAM, driver, PCIe link, temperatures, clock, fan, power
+- **Memory** — size, type, speed, channels, and which slots are filled
+- **Storage** — every disk: model, size, filesystem, usage, temperature, health and powered-on hours, plus wear and total written on NVMe
+- **Motherboard** — model, vendor, BIOS version and date, boot mode
+- **Display** — monitor, diagonal, resolution, refresh rate, connector
+
+"Copy hardware specs" puts all of it on the clipboard as plain text.
 
 ### System page
 
@@ -82,14 +104,16 @@ its hardware.
 | PySide6 | Qt 6 / QML | `pyside6` |
 | layer-shell-qt | the overlay window | `layer-shell-qt` |
 | JetBrainsMono Nerd Font | text and icons | `ttf-jetbrains-mono-nerd` |
+| udisks2 *(optional)* | disk health on the Hardware page | `udisks2` |
 
 And a Wayland compositor with **wlr-layer-shell**: Hyprland, Sway, river,
 niri, ...
 
 > [!IMPORTANT]
 > **The Nerd Font is required.** The font is fixed to `JetBrainsMono Nerd Font`
-> and every icon is a Nerd Font glyph. Without it, icons turn into boxes and
-> the text falls back to another font, which may not fit the layout.
+> and every icon is a Nerd Font glyph, except the apps' own icons on the
+> Processes page. Without it, icons turn into boxes and the text falls back to
+> another font, which may not fit the layout.
 
 > [!IMPORTANT]
 > **Install PySide6 from your distro, not pip.** `layer-shell-qt` is a Qt
@@ -168,7 +192,6 @@ kasys was built and tested on **one machine** (CachyOS, Hyprland, Ryzen 5
 
 **General**
 - Linux and Wayland only, on a compositor with wlr-layer-shell. No X11, no GNOME.
-- Only **Overview** and **System** are built. Processes and Hardware are placeholders.
 
 **GPU**
 - **AMD only** (`amdgpu` driver). NVIDIA and Intel GPUs show nothing.
@@ -185,7 +208,12 @@ kasys was built and tested on **one machine** (CachyOS, Hyprland, Ryzen 5
 - Only physical interfaces are counted. VPNs, Docker bridges and other virtual interfaces are ignored.(for now)
 
 **Processes**
-- No sorting, filtering or killing yet.
+- The memory of an app is the sum of its processes, so memory they share is counted more than once.
+- Programs that run on a shell, Python, Node, Electron's shared runtime or Wine are not grouped into apps.
+- The graphs of this page start empty at each opening, in daemon mode too.
+
+**Hardware page**
+- Temperature of SATA disks needs the `drivetemp` kernel module.
 
 **System page**
 - **pacman only.** Package count and last update read pacman's files; other package managers show nothing.
@@ -197,9 +225,9 @@ kasys was built and tested on **one machine** (CachyOS, Hyprland, Ryzen 5
 
 ## Roadmap
 
-The sidebar already has every page; Processes and Hardware are next.
+Every page is built.
 
 - [x] **Overview** — everything at a glance, on one screen
 - [x] **System** — OS, boot, session and the rest of the setup info
-- [ ] **Processes** — the full process list, sortable by any column
-- [ ] **Hardware** — CPU, GPU, disks, motherboard and sensors in detail
+- [x] **Processes** — the full process list, sortable by any column, also grouped by app
+- [x] **Hardware** — CPU, GPU, disks, motherboard and sensors in detail
