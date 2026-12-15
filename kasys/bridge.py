@@ -12,19 +12,23 @@ the fallback value, so one broken source never takes the whole window down.
 from __future__ import annotations
 
 import math
+import os
 import re
 import sys
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime, time
 
-from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, QUrl, Signal, Slot
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import Property, QCoreApplication, QObject, QSize, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication, QIcon, QImage
+from PySide6.QtQuick import QQuickImageProvider
 
 from kasys.collectors import (
     avatar,
     boot,
     cpu,
+    desktop,
     disk,
     display,
     gpu,
@@ -46,6 +50,21 @@ HISTORY_LENGTH = 60
 TOP_PROCESSES = 12
 # Rows under "TOP BY CPU" in the CPU card.
 TOP_CPU_PROCESSES = 3
+# The kernel's thread spawner: it and its children are kernel threads, which
+# the Processes page hides (nothing there for the user to act on). Not "no
+# command line": a zombie has none either.
+KTHREADD_PID = 2
+# End process: SIGTERM, then SIGKILL if the same process still runs this long after.
+KILL_WAIT_MS = 5000
+# How often an ending process is checked for being gone.
+END_POLL_MS = 250
+# Side of an app icon when QML asks for no size.
+APP_ICON_PX = 32
+# Executables many unrelated programs run on, version digits dropped
+# ("python3.14", "electron37"): sharing one does not make two processes one app.
+SHARED_RUNTIMES = desktop.GENERIC_COMMANDS | {"electron", "node", "ruby", "wine", "wine-preloader", "wine64-preloader"}
+# readlink's mark on an executable replaced while running (a pacman upgrade).
+DELETED_SUFFIX = " (deleted)"
 # What a property reads when its source failed; QML draws it as "--".
 MISSING = -1
 CM_PER_INCH = 2.54
@@ -94,6 +113,33 @@ def _known_chip(key: str) -> tuple[str, str]:
     if match and match.group(1) in KNOWN_CHIPS:
         return match.group(1), match.group(2)
     return key, ""
+
+
+def _is_kernel_thread(process: processes.Process) -> bool:
+    return KTHREADD_PID in (process.pid, process.ppid)
+
+
+@dataclass
+class ProcessHistory:
+    """The last minute of one process or app, for the Processes page's detail graphs."""
+
+    # None for an app: its processes come and go.
+    started_at: datetime | None = None
+    cpu: deque[float] = field(default_factory=lambda: deque(maxlen=HISTORY_LENGTH))
+    mem: deque[float] = field(default_factory=lambda: deque(maxlen=HISTORY_LENGTH))
+
+
+def _exe_path(process: processes.Process) -> str:
+    return (process.exe or "").removesuffix(DELETED_SUFFIX)
+
+
+def _app_key(process: processes.Process) -> str:
+    """Same key, same app: the executable per user, or the name when it is unreadable."""
+    path = _exe_path(process)
+    program = os.path.basename(path) or process.name
+    if program in SHARED_RUNTIMES or re.sub(r"[\d.]+$", "", program) in SHARED_RUNTIMES:
+        return f"{process.uid}:{process.pid}"
+    return f"{process.uid}:{path or process.name}"
 
 
 def _float_or_missing(value: int | None) -> float:
@@ -190,6 +236,29 @@ class NetScale:
         self._under = 0
 
 
+class AppIconProvider(QQuickImageProvider):
+    """image://appicon/<name>: an icon of the theme, or an image file, in grey."""
+
+    def __init__(self) -> None:
+        super().__init__(QQuickImageProvider.ImageType.Image)
+
+    def requestImage(self, icon_id: str, size: QSize, requested_size: QSize) -> QImage:
+        name = QUrl.fromPercentEncoding(icon_id.encode())
+        icon = QIcon(name) if os.path.isabs(name) else QIcon.fromTheme(name)
+        side = requested_size.width() if requested_size.width() > 0 else APP_ICON_PX
+        image = icon.pixmap(side, side).toImage().convertToFormat(QImage.Format.Format_ARGB32)
+        # Grey keeps the window black and white; the alpha keeps the shape.
+        grey = image.convertToFormat(QImage.Format.Format_Grayscale8).convertToFormat(QImage.Format.Format_ARGB32)
+        grey.setAlphaChannel(image.convertToFormat(QImage.Format.Format_Alpha8))
+        size.setWidth(grey.width())
+        size.setHeight(grey.height())
+        return grey
+
+
+def _icon_exists(name: str) -> bool:
+    return os.path.isfile(name) if os.path.isabs(name) else QIcon.hasThemeIcon(name)
+
+
 class Overlay(QObject):
     """Whether the window is on screen, and what closing it means.
 
@@ -235,6 +304,7 @@ class Monitor(QObject):
     tick = Signal()
     systemInfoChanged = Signal()
     bootInfoChanged = Signal()
+    endChanged = Signal()
 
     def __init__(self, shown: bool, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -257,6 +327,19 @@ class Monitor(QObject):
         self._sensors: dict[str, list[sensors.Sensor]] = {}
         self._top_processes: list[processes.Process] = []
         self._top_cpu_processes: list[processes.Process] = []
+        # Processes page: every process but kernel threads, as QML rows.
+        self._process_rows: list[dict[str, object]] = []
+        # Read only while shown (a full read costs ~20 ms): these graphs
+        # start over at each opening.
+        self._process_count_history: deque[float] = deque(maxlen=HISTORY_LENGTH)
+        self._thread_count_history: deque[float] = deque(maxlen=HISTORY_LENGTH)
+        # By PID; a new start time under the same PID starts a new history.
+        self._process_histories: dict[int, ProcessHistory] = {}
+        # By _app_key: the sum of the app's processes.
+        self._app_histories: dict[str, ProcessHistory] = {}
+        # Executable name -> icon from the .desktop files, only icons the
+        # theme has. Apps get installed while the daemon runs: per opening.
+        self._app_icons: dict[str, str] = {}
         self._gpu: gpu.GpuStats | None = None
 
         self._cpu_history: deque[float] = deque(maxlen=HISTORY_LENGTH)
@@ -341,6 +424,18 @@ class Monitor(QObject):
         self._timer.timeout.connect(self._sample)
         self._timer.start()
 
+        # End process / End app, one at a time: the processes being ended (PID
+        # and start time, so a reused PID is never signalled; empty when none)
+        # and what QML is told.
+        self._ending: list[tuple[int, datetime]] = []
+        self._end_elapsed = 0
+        self._end_pid = MISSING
+        self._end_app = ""
+        self._end_state = ""
+        self._end_timer = QTimer(self)
+        self._end_timer.setInterval(END_POLL_MS)
+        self._end_timer.timeout.connect(self._check_ending)
+
     def read_system_info(self) -> None:
         self._sys = _read("system info", session.get_sys_info, None)
         self._install_date = _read("install date", pacman.get_install_date, None)
@@ -348,6 +443,8 @@ class Monitor(QObject):
         # The journal only gains this boot once systemd is done: an opening
         # after that picks it up.
         self._recent_boots = _read("recent boots", boot.get_recent_boots, None) or []
+        icons = _read("app icons", desktop.get_app_icons, {})
+        self._app_icons = {name: icon for name, icon in icons.items() if _icon_exists(icon)}
         # Hours and bytes written grow while the daemon runs: re-read per opening.
         for name, identity in self._disk_identities.items():
             if identity.nvme:
@@ -377,6 +474,11 @@ class Monitor(QObject):
             # Hours old by the next opening: the cards start empty instead.
             self._top_processes = []
             self._top_cpu_processes = []
+            self._process_rows = []
+            self._process_count_history.clear()
+            self._thread_count_history.clear()
+            self._process_histories = {}
+            self._app_histories = {}
             return
         self.read_system_info()
         # Process CPU % is a delta: without a fresh baseline the first tick
@@ -459,6 +561,76 @@ class Monitor(QObject):
         self._top_cpu_processes = by_cpu[:TOP_CPU_PROCESSES]
         found.sort(key=lambda p: (-p.mem_bytes, -p.cpu_percent, p.pid))
         self._top_processes = found[:TOP_PROCESSES]
+
+        listed = [process for process in found if not _is_kernel_thread(process)]
+        self._process_count_history.append(len(listed))
+        self._thread_count_history.append(sum(process.num_threads for process in listed))
+        self._update_process_histories(listed)
+        self._update_app_histories(listed)
+        self._process_rows = self._build_process_rows(listed, found)
+
+    def _update_process_histories(self, listed: list[processes.Process]) -> None:
+        # Rebuilt each tick: an exited process drops its history.
+        histories: dict[int, ProcessHistory] = {}
+        for process in listed:
+            history = self._process_histories.get(process.pid)
+            if history is None or history.started_at != process.started_at:
+                history = ProcessHistory(process.started_at)
+            history.cpu.append(process.cpu_percent)
+            history.mem.append(float(process.mem_bytes))
+            histories[process.pid] = history
+        self._process_histories = histories
+
+    def _update_app_histories(self, listed: list[processes.Process]) -> None:
+        totals: dict[str, tuple[float, float]] = {}
+        for process in listed:
+            key = _app_key(process)
+            cpu_percent, mem_bytes = totals.get(key, (0.0, 0.0))
+            totals[key] = (cpu_percent + process.cpu_percent, mem_bytes + process.mem_bytes)
+        histories: dict[str, ProcessHistory] = {}
+        for key, (cpu_percent, mem_bytes) in totals.items():
+            history = self._app_histories.get(key) or ProcessHistory()
+            history.cpu.append(cpu_percent)
+            history.mem.append(mem_bytes)
+            histories[key] = history
+        self._app_histories = histories
+
+    def _app_icon(self, process: processes.Process) -> str:
+        # By the executable first: Firefox's helpers are all "firefox" there
+        # but have names like "Web Content".
+        icon = self._app_icons.get(os.path.basename(_exe_path(process)))
+        return icon or self._app_icons.get(process.name, "")
+
+    def _build_process_rows(
+        self, listed: list[processes.Process], found: list[processes.Process]
+    ) -> list[dict[str, object]]:
+        # Parents are looked up among all processes: a kernel thread can be one.
+        names = {process.pid: process.name for process in found}
+        own_uid = os.getuid()
+        own_pid = os.getpid()
+        return [
+            {
+                "pid": process.pid,
+                "app": _app_key(process),
+                "name": process.name,
+                "user": process.user_name if process.user_name is not None else str(process.uid),
+                "cpu": process.cpu_percent,
+                "mem": float(process.mem_bytes),
+                "threads": process.num_threads,
+                "started": process.started_at.timestamp() * 1000,
+                # Handed back by endProcess: an exact copy of the start time.
+                "startedKey": process.started_at.isoformat(),
+                "exe": process.exe or "",
+                "icon": self._app_icon(process),
+                "cmdline": process.cmdline or "",
+                "ppid": process.ppid,
+                "parentName": names.get(process.ppid, ""),
+                "own": process.uid == own_uid,
+                "isKasys": process.pid == own_pid,
+                "zombie": process.zombie,
+            }
+            for process in listed
+        ]
 
     def _chip_celsius(self, chip: str, label: str) -> float:
         """One sensor of the first hwmon chip named `chip` (a KNOWN_CHIPS key), or MISSING."""
@@ -707,6 +879,145 @@ class Monitor(QObject):
     # Up to TOP_PROCESSES dicts, largest memory first: pid, name (comm, up to 15
     # chars), cpu (0..100 of the whole machine) and mem (RSS bytes).
     topProcesses = Property(list, _get_top_processes, notify=tick)
+
+    def _get_process_list(self) -> list[dict[str, object]]:
+        return self._process_rows
+
+    def _get_process_count_history(self) -> list[float]:
+        return list(self._process_count_history)
+
+    def _get_thread_count_history(self) -> list[float]:
+        return list(self._thread_count_history)
+
+    # Processes page, unsorted (QML sorts and filters), kernel threads left
+    # out. One dict each: pid, app (same value = same app), name, user (name, or the UID when it has none),
+    # cpu (0..100 of the whole machine), mem (RSS bytes), threads, started (ms
+    # since the epoch), startedKey (for endProcess), exe ("" when unreadable),
+    # cmdline ("" when none), ppid, parentName ("" when not found), own (the
+    # user's), isKasys, zombie, icon (for image://appicon/, "" when the app
+    # has none). [] until the first tick after an opening.
+    processList = Property(list, _get_process_list, notify=tick)
+    # Length of processList and the sum of its threads, one per tick since the opening.
+    processCountHistory = Property(list, _get_process_count_history, notify=tick)
+    threadCountHistory = Property(list, _get_thread_count_history, notify=tick)
+
+    @Slot(int, result=list)
+    def processCpuHistory(self, pid: int) -> list[float]:
+        """CPU % of one listed process per tick since it was first seen; [] if not listed."""
+        history = self._process_histories.get(pid)
+        return list(history.cpu) if history else []
+
+    @Slot(int, result=list)
+    def processMemHistory(self, pid: int) -> list[float]:
+        """RSS bytes of one listed process per tick since it was first seen; [] if not listed."""
+        history = self._process_histories.get(pid)
+        return list(history.mem) if history else []
+
+    @Slot(str, result=list)
+    def appCpuHistory(self, app: str) -> list[float]:
+        """CPU % of one app (a row's `app`), its processes summed; [] if not listed."""
+        history = self._app_histories.get(app)
+        return list(history.cpu) if history else []
+
+    @Slot(str, result=list)
+    def appMemHistory(self, app: str) -> list[float]:
+        """RSS bytes of one app, summed: memory its processes share counts once for each."""
+        history = self._app_histories.get(app)
+        return list(history.mem) if history else []
+
+    @Slot(int, str)
+    def endProcess(self, pid: int, started_key: str) -> None:
+        """SIGTERM, then SIGKILL after KILL_WAIT_MS if the same process still runs.
+
+        `started_key` is the row's startedKey from when the user confirmed: a
+        PID taken by another process meanwhile is never signalled. One at a
+        time, apps included: a call while something is ending is ignored.
+        """
+        target = (pid, datetime.fromisoformat(started_key))
+        self._start_ending([target], [target], pid=pid)
+
+    @Slot(str, list)
+    def endApp(self, app: str, members: list[dict[str, object]]) -> None:
+        """endProcess for a whole app: SIGTERM to its roots, SIGKILL to whoever is left.
+
+        `members`: pid, startedKey and root (not started by another process of
+        the app) of each process when the user confirmed. Only the roots are
+        asked to close: helpers dying first would look like a crash to them.
+        """
+        targets = [(int(m["pid"]), datetime.fromisoformat(str(m["startedKey"]))) for m in members]
+        roots = [target for target, member in zip(targets, members, strict=True) if member["root"]]
+        self._start_ending(roots, targets, app=app)
+
+    def _still_running(self, targets: list[tuple[int, datetime]]) -> list[tuple[int, datetime]]:
+        sample = self._process_sample
+        return [target for target in targets if sample is not None and sample.is_same_process(*target)]
+
+    @staticmethod
+    def _signal_all(targets: list[tuple[int, datetime]], send: Callable[[int], None]) -> bool:
+        """Signal each target; False if any belongs to someone else."""
+        allowed = True
+        for pid, _ in targets:
+            try:
+                send(pid)
+            except ProcessLookupError:
+                continue
+            except PermissionError:
+                allowed = False
+        return allowed
+
+    def _start_ending(
+        self, first: list[tuple[int, datetime]], everyone: list[tuple[int, datetime]], pid: int = MISSING, app: str = ""
+    ) -> None:
+        if self._ending:
+            return
+        running = self._still_running(everyone)
+        if not running:
+            self._set_end(pid, app, "gone")
+            return
+        # Every root already gone: what is left has nobody else to close it.
+        asked = [target for target in first if target in running] or running
+        if not self._signal_all(asked, processes.send_sigterm):
+            self._set_end(pid, app, "denied")
+            return
+        self._ending = running
+        self._end_elapsed = 0
+        self._end_timer.start()
+        self._set_end(pid, app, "ending")
+
+    @Slot()
+    def _check_ending(self) -> None:
+        self._ending = self._still_running(self._ending)
+        self._end_elapsed += END_POLL_MS
+        if self._ending and self._end_elapsed < KILL_WAIT_MS:
+            return
+        allowed = self._signal_all(self._ending, processes.send_sigkill)
+        self._end_timer.stop()
+        self._ending = []
+        self._set_end(self._end_pid, self._end_app, "" if allowed else "denied")
+
+    def _set_end(self, pid: int, app: str, state: str) -> None:
+        self._end_pid = pid if state else MISSING
+        self._end_app = app if state else ""
+        self._end_state = state
+        self.endChanged.emit()
+
+    def _get_end_pid(self) -> int:
+        return self._end_pid
+
+    def _get_end_app(self) -> str:
+        return self._end_app
+
+    def _get_end_state(self) -> str:
+        return self._end_state
+
+    # The last End process or End app: endPid (MISSING when none or an app),
+    # endAppKey (a row's `app`, "" when none or a process) and endState:
+    # "ending" (SIGTERM sent, waiting), "gone" (it had already exited, or its
+    # PID now belongs to another process), "denied" (not the user's), or ""
+    # once done.
+    endPid = Property(int, _get_end_pid, notify=endChanged)
+    endAppKey = Property(str, _get_end_app, notify=endChanged)
+    endState = Property(str, _get_end_state, notify=endChanged)
 
     # -- network (bytes/s) ---------------------------------------------------
     def _get_net_down(self) -> float:

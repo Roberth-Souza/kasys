@@ -10,6 +10,9 @@ Item {
 
     property var options: []
     property string current: ""
+    // A long list (users) takes a wider, tighter menu.
+    property int menuWidth: Config.dropdownWidth
+    property int optionHeight: Config.tabHeight
 
     readonly property bool pickable: root.options.length > 1
 
@@ -67,8 +70,8 @@ Item {
                     required property string modelData
                     readonly property bool active: modelData === root.current
 
-                    width: Config.dropdownWidth
-                    height: Config.tabHeight
+                    width: root.menuWidth
+                    height: root.optionHeight
                     color: active ? Config.activeFill : hover.containsMouse ? Config.hoverFill : Config.clear
 
                     Label {

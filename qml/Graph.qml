@@ -14,6 +14,8 @@ Item {
     property int capacity: Config.historyLength
     property int labelWidth: Config.percentLabelWidth
     property var formatLabel: (v) => Math.round(v) + "%"
+    // Off for a small graph that only shows a trend (Processes stat cards).
+    property bool showAxis: true
 
     readonly property real scaleMax: root.maxValue > 0
                                      ? root.maxValue
@@ -37,6 +39,7 @@ Item {
         Label {
             required property int index
 
+            visible: root.showAxis
             width: root.labelWidth
             y: Math.round(index * (root.height - height) / 2)
             text: root.formatLabel(root.scaleMax * (1 - index / 2))
@@ -49,7 +52,7 @@ Item {
         id: plot
 
         anchors.left: parent.left
-        anchors.leftMargin: root.labelWidth + Config.gap
+        anchors.leftMargin: root.showAxis ? root.labelWidth + Config.gap : 0
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom

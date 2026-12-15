@@ -12,7 +12,7 @@ from PySide6.QtCore import QSocketNotifier
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
-from kasys.bridge import Monitor, Overlay
+from kasys.bridge import AppIconProvider, Monitor, Overlay
 from kasys.single_instance import SingleInstance
 
 ROOT = Path(__file__).resolve().parent
@@ -78,6 +78,8 @@ def main() -> int:
 
     engine = QQmlApplicationEngine()
     engine.addImportPath(str(ROOT / "qml"))
+    # The engine takes ownership of the provider.
+    engine.addImageProvider("appicon", AppIconProvider())
     monitor = Monitor(shown=overlay.shown)
     overlay.shownChanged.connect(lambda: monitor.set_shown(overlay.shown))
     engine.rootContext().setContextProperty("monitor", monitor)

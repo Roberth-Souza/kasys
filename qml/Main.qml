@@ -4,6 +4,7 @@ import org.kde.layershell as LayerShell
 import "."
 import "system"
 import "hardware"
+import "processes"
 
 // The window: a wlr-layer-shell overlay over the whole screen, transparent
 // except for the fixed canvas centred in it. Same model as gitframe: open,
@@ -120,11 +121,15 @@ Window {
                     visible: sidebar.activeTab === 3
                 }
 
-                PlaceholderPage {
+                ProcessesPage {
                     anchors.fill: parent
                     visible: sidebar.activeTab === 1
-                    name: sidebar.tabs[sidebar.activeTab].name
-                    pageGlyph: sidebar.tabs[sidebar.activeTab].glyph
+                    onReleaseFocus: keyboard.forceActiveFocus()
+                    // A hidden search field would keep the keys from j / k.
+                    onVisibleChanged: {
+                        if (!visible)
+                            keyboard.forceActiveFocus();
+                    }
                 }
             }
         }

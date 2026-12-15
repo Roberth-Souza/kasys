@@ -213,6 +213,29 @@ QtObject {
         return boot.toLocaleString(dateLocale, today ? "HH:mm" : "MMM d, HH:mm");
     }
 
+    // A count with thousands separators: "1,824".
+    function count(n) { return n < 0 ? missing : n.toLocaleString(dateLocale, "f", 0); }
+
+    // A start time from ms since the epoch: "09:42" if today, "Dec 13, 09:42" before.
+    function clock(ms) {
+        if (ms < 0)
+            return missing;
+        const when = new Date(ms);
+        const today = new Date().toDateString() === when.toDateString();
+        return when.toLocaleString(dateLocale, today ? "HH:mm" : "MMM d, HH:mm");
+    }
+
+    // The smallest 1, 2 or 5 times a power of ten at or above v, never under
+    // `floor`: a round top for a graph of counts or small percentages.
+    function niceCeil(v, floor) {
+        for (let step = floor; ; step *= 10) {
+            for (const m of [1, 2, 5]) {
+                if (m * step >= v)
+                    return m * step;
+            }
+        }
+    }
+
     // A round axis top for an auto-scaled graph: 1, 2 or 5 times a power of
     // ten, in B, KiB, MiB or GiB. Never below 1 KiB, so an idle link is flat.
     function niceMax(peak) {

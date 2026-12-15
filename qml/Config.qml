@@ -17,6 +17,8 @@ QtObject {
     readonly property color clear: "#00000000"
     readonly property color menuBg: "#000000"
     readonly property color hoverFill: "#262626"
+    readonly property color selectedFill: "#333333"   // the picked row of a list
+    readonly property color scrim: "#b3000000"         // behind a dialog
 
     // Graphs and bars. Opaque on purpose: the Canvas takes them as strings.
     readonly property color graphLine: "#d4d4d4"
@@ -63,6 +65,41 @@ QtObject {
     readonly property string glyphChevronDown: "\u{F0140}"  // md-chevron_down
     readonly property string glyphCopy: "\u{F018F}"         // md-content_copy
     readonly property string glyphCheck: "\u{F012C}"        // md-check
+    readonly property string glyphChevronUp: "\u{F0143}"    // md-chevron_up
+    // Processes page.
+    readonly property string glyphSearch: "\u{F0349}"       // md-magnify
+    readonly property string glyphThreads: "\u{F09FE}"      // md-layers_outline
+    readonly property string glyphEnd: "\u{F0667}"          // md-stop_circle_outline
+    // A process with no app icon: its glyph by exact name, then by name
+    // prefix, else glyphProcessOther.
+    readonly property var processGlyphs: ({
+        "Hyprland": "\u{F0379}",          // md-monitor
+        "bash": "\u{F489}",               // oct-terminal
+        "fish": "\u{F489}",
+        "zsh": "\u{F489}",
+        "sh": "\u{F489}",
+        "python": "\u{F0320}",            // md-language_python
+        "python3": "\u{F0320}",
+        "NetworkManager": "\u{F0317}",    // md-lan
+        "mpd": "\u{F075A}",               // md-music
+        "mpd-mpris": "\u{F075A}",
+        "polkitd": "\u{F0499}",           // md-shield_outline
+        "hyprpolkitagent": "\u{F0499}",
+        "mariadbd": "\u{F1632}",          // md-database_outline
+        "postgres": "\u{F1632}",
+        "gamemoded": "\u{F0EB7}",         // md-gamepad_variant_outline
+        "power-profiles-": "\u{F06D5}",   // md-flash_outline
+        "notify-send": "\u{F009C}"        // md-bell_outline
+    })
+    readonly property var processGlyphPrefixes: [
+        ["systemd", "\u{F08BB}"],         // md-cog_outline
+        ["pipewire", "\u{F057E}"],        // md-volume_high
+        ["wireplumber", "\u{F057E}"],
+        ["dbus", "\u{F0D3D}"],            // md-transit_connection_variant
+        ["at-spi", "\u{F0D3D}"],
+        ["gvfsd", "\u{F0256}"]            // md-folder_outline
+    ]
+    readonly property string glyphProcessOther: "\u{F0614}" // md-application_outline
     // System page cards.
     readonly property string glyphUptime: "\u{F0150}"       // md-clock_outline
     readonly property string glyphLastUpdate: "\u{F06B0}"   // md-update
@@ -245,6 +282,41 @@ QtObject {
     readonly property int buttonHeight: 28
     readonly property int buttonPadX: 12
     readonly property int copiedMs: 2000        // how long "Copied" stays
+
+    // Processes page, top to bottom: CPU | Memory | Processes | Threads, the
+    // toolbar (search, user filter), then the list | the selected process,
+    // taking what is left.
+    readonly property int procStatBodyHeight: 60
+    readonly property int procStatHeight: cardChrome + procStatBodyHeight
+    readonly property int procStatValueWidth: 112
+    readonly property int procSpanHeight: 14     // "60s" under a stat card's graph
+    readonly property int procToolbarHeight: 54
+    readonly property int procFieldHeight: 30
+    readonly property int procSearchWidth: 440
+    readonly property int procUserMenuWidth: 190
+    readonly property int procUserOptionHeight: 28
+    readonly property int procListWidth: 680
+    readonly property int procRowHeight: 28
+    readonly property int procPidWidth: 80
+    readonly property int procCpuWidth: 80
+    readonly property int procMemWidth: 96
+    readonly property int procRowPadX: 8
+    readonly property int procIconSize: 16       // app icon in a row; glyphs use glyphSize
+    readonly property int procDetailIconSize: 36
+    readonly property int procDetailGlyphSize: 30
+    readonly property int procWheelStep: 40      // wheel angle per row: a notch (120) moves 3
+    readonly property int procScrollbarWidth: 4
+    readonly property int procNameSize: 20
+    readonly property int procNameHeight: 28
+    readonly property int procStatLabelHeight: 16
+    readonly property int procStatValueHeight: 22
+    readonly property int procStartedWidth: 112  // "Dec 14, 16:18"
+    readonly property int procGraphHeadHeight: 20
+    readonly property int procInfoLabelWidth: 110
+    readonly property int procInfoRowHeight: 20
+    readonly property int procCmdlineLines: 3
+    readonly property int procCmdlineLineHeight: 18
+    readonly property int dialogWidth: 440
 
     // System card: the avatar takes whatever height the text leaves.
     readonly property int avatarGlyphSize: 64
