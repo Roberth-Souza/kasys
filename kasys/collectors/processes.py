@@ -4,17 +4,24 @@ Collects data about running processes
 
 import os
 import pwd
+import signal
 import time
 from dataclasses import dataclass
+from datetime import datetime
 
 from kasys.collectors import cpu
 
 PROC_FOLDER = "/proc"
 RSS_POSITION = 21
+STARTTIME_POSITION = 19
 PPID_POSITION = 1
 REAL_UID_POSITION = 1
+BTIME_POSITION = 1
 NUM_THREADS_POSITION = 17
+STATE_POSITION = 0
+ZOMBIE_STATE = "Z"
 PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
+CLOCK_TICKS = os.sysconf("SC_CLK_TCK")
 CPU_UTIME_POSITION = 11
 CPU_STIME_POSITION = 12
 
@@ -31,12 +38,17 @@ class Process:
     mem_bytes: int
     cpu_percent: float
     num_threads: int
+    zombie: bool  # exited, waiting for its parent; signals do nothing
+    started_at: datetime
 
 
+# TODO: shrink this class: move the get_processes loop body to its own method,
+# turn the two staticmethods into module functions.
 class ProcessSample:
     def __init__(self) -> None:
         self.previous_ticks: dict[int, int] = {}
         self.previous_tick_total: int = calc_total_tick()
+        self.boot_time: int = parse_btime(cpu.read_stat_proc())
         _ = self.get_processes()
 
     def calc_total_tick_delta(self) -> int:
@@ -44,6 +56,17 @@ class ProcessSample:
         total_tick_delta = current_tick_total - self.previous_tick_total
         self.previous_tick_total = current_tick_total
         return total_tick_delta
+
+    def get_started_at(self, split_stats: list[str]) -> datetime:
+        starttime = parse_starttime(split_stats)
+        return calc_process_starttime(self.boot_time, starttime)
+
+    def is_same_process(self, pid: int, started_at: datetime) -> bool:
+        try:
+            split_stats = split_stat_fields(read_raw_pid(pid))
+            return self.get_started_at(split_stats) == started_at
+        except FileNotFoundError, ProcessLookupError:
+            return False
 
     @staticmethod
     def calc_tick_delta(pid: int, current_tick: int, previous_ticks: dict[int, int]) -> int:
@@ -72,6 +95,7 @@ class ProcessSample:
                 split_stats = split_stat_fields(stat)
                 ppid = parse_ppid(split_stats)
                 uid = parse_uid(read_status(pid))
+                started_at = self.get_started_at(split_stats)
                 user_name = get_user_name(uid)
                 name = parse_process_name(stat)
                 exe = read_exe(pid)
@@ -79,6 +103,7 @@ class ProcessSample:
                 pages = parse_rss(split_stats)
                 rss_bytes = page_to_bytes(pages)
                 num_threads = parse_num_threads(split_stats)
+                zombie = parse_zombie(split_stats)
                 cpu_tick = parse_cpu_ticks(split_stats)
                 current_ticks[pid] = cpu_tick
                 process_delta = self.calc_tick_delta(pid, cpu_tick, self.previous_ticks)
@@ -94,6 +119,8 @@ class ProcessSample:
                     mem_bytes=rss_bytes,
                     cpu_percent=process_tick_percentage,
                     num_threads=num_threads,
+                    zombie=zombie,
+                    started_at=started_at,
                 )
                 processes.append(process)
 
@@ -123,6 +150,14 @@ def parse_uid(raw_status: str) -> int:
         if line.startswith("Uid:"):
             return int(line.split()[REAL_UID_POSITION])
     raise ValueError("no Uid line in status")
+
+
+def parse_btime(raw_stat_proc: str) -> int:
+    split_stat_proc = raw_stat_proc.splitlines()
+    for line in split_stat_proc:
+        if line.startswith("btime"):
+            return int(line.split()[BTIME_POSITION])
+    raise ValueError("Could not find btime line in proc stat")
 
 
 def get_user_name(uid: int) -> str | None:
@@ -187,8 +222,34 @@ def parse_ppid(parsed_split_stats: list[str]) -> int:
     return int(parsed_split_stats[PPID_POSITION])
 
 
+def parse_zombie(parsed_split_stats: list[str]) -> bool:
+    return parsed_split_stats[STATE_POSITION] == ZOMBIE_STATE
+
+
 def parse_num_threads(parsed_split_stats: list[str]) -> int:
     return int(parsed_split_stats[NUM_THREADS_POSITION])
+
+
+def parse_starttime(parsed_split_stats: list[str]) -> int:
+    return int(parsed_split_stats[STARTTIME_POSITION])
+
+
+def calc_process_starttime(btime: int, starttime: int) -> datetime:
+    converted_starttime = starttime / CLOCK_TICKS
+    return datetime.fromtimestamp(btime + converted_starttime)
+
+
+def send_sigterm(pid: int) -> None:
+    # Asks the process to quit: it can save its work first, or ignore it.
+    # Raises ProcessLookupError (pid gone) or PermissionError (not the user's);
+    # the bridge turns each one into a message.
+    os.kill(pid, signal.SIGTERM)
+
+
+def send_sigkill(pid: int) -> None:
+    # The kernel removes the process at once: it can't catch or ignore it,
+    # and nothing unsaved survives. Same exceptions as send_sigterm.
+    os.kill(pid, signal.SIGKILL)
 
 
 def page_to_bytes(pages: int) -> int:
