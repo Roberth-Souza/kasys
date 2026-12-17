@@ -46,7 +46,7 @@ class Process:
 # turn the two staticmethods into module functions.
 class ProcessSample:
     def __init__(self) -> None:
-        self.previous_ticks: dict[int, int] = {}
+        self.previous_ticks: dict[tuple[int, datetime], int] = {}
         self.previous_tick_total: int = calc_total_tick()
         self.boot_time: int = parse_btime(cpu.read_stat_proc())
         _ = self.get_processes()
@@ -69,11 +69,13 @@ class ProcessSample:
             return False
 
     @staticmethod
-    def calc_tick_delta(pid: int, current_tick: int, previous_ticks: dict[int, int]) -> int:
-        if pid not in previous_ticks:
+    def calc_tick_delta(
+        key: tuple[int, datetime], current_tick: int, previous_ticks: dict[tuple[int, datetime], int]
+    ) -> int:
+        if key not in previous_ticks:
             delta = 0
         else:
-            delta = current_tick - previous_ticks[pid]
+            delta = current_tick - previous_ticks[key]
         return delta
 
     @staticmethod
@@ -88,7 +90,7 @@ class ProcessSample:
         parsed_pid_list = parse_pid_list(pids_list)
         total_tick_delta = self.calc_total_tick_delta()
         processes: list[Process] = []
-        current_ticks: dict[int, int] = {}
+        current_ticks: dict[tuple[int, datetime], int] = {}
         for pid in parsed_pid_list:
             try:
                 stat = read_raw_pid(pid)
@@ -105,8 +107,9 @@ class ProcessSample:
                 num_threads = parse_num_threads(split_stats)
                 zombie = parse_zombie(split_stats)
                 cpu_tick = parse_cpu_ticks(split_stats)
-                current_ticks[pid] = cpu_tick
-                process_delta = self.calc_tick_delta(pid, cpu_tick, self.previous_ticks)
+                key = (pid, started_at)
+                current_ticks[key] = cpu_tick
+                process_delta = self.calc_tick_delta(key, cpu_tick, self.previous_ticks)
                 process_tick_percentage = self.calc_process_tick_percentage(process_delta, total_tick_delta)
                 process = Process(
                     pid=pid,
