@@ -1209,8 +1209,11 @@ class Monitor(QObject):
         return [module for module in self._memory.slots if module is not None]
 
     def _get_memory_installed(self) -> float:
-        modules = self._memory_modules()
-        return float(sum(module.size for module in modules)) if modules else MISSING
+        sizes = [module.size for module in self._memory_modules()]
+        # One stick of unknown size and the sum would be short.
+        if not sizes or None in sizes:
+            return MISSING
+        return float(sum(sizes))
 
     # Mixed sticks are not handled: the first one speaks for all.
     def _get_memory_type(self) -> str:
@@ -1232,11 +1235,12 @@ class Monitor(QObject):
         if self._memory is None:
             return []
         return [
-            {"populated": module is not None, "size": float(module.size) if module else MISSING}
+            {"populated": module is not None, "size": _float_or_missing(module.size) if module else MISSING}
             for module in self._memory.slots
         ]
 
-    # Sum of the sticks in bytes (not MemTotal, which the kernel trims), or MISSING.
+    # Sum of the sticks in bytes (not MemTotal, which the kernel trims), or
+    # MISSING when any stick's size is unknown.
     memoryInstalled = Property(float, _get_memory_installed, constant=True)
     # "DDR4", or "" when unknown.
     memoryType = Property(str, _get_memory_type, constant=True)
@@ -1244,7 +1248,8 @@ class Monitor(QObject):
     memorySpeed = Property(int, _get_memory_speed, constant=True)
     # Distinct channels with a stick, or MISSING when any stick's channel is unknown.
     memoryChannels = Property(int, _get_memory_channels, constant=True)
-    # One dict per slot in board order: populated and size (bytes, MISSING if empty).
+    # One dict per slot in board order: populated and size (bytes, MISSING if
+    # empty or unknown).
     memorySlots = Property(list, _get_memory_slots, constant=True)
 
     # -- session info (read once at startup) ----------------------------------

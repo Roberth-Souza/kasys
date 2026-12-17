@@ -30,7 +30,7 @@ class MemInfo:
 class MemoryModule:
     locator: str | None
     channel: str | None
-    size: int
+    size: int | None
     type: str | None
     speed: int | None
 
@@ -111,14 +111,22 @@ def parse_udevadm_fields(udevadm: str) -> dict[str, str]:
     return parsed_udevadm
 
 
+def parse_int(value: str) -> int | None:
+    try:
+        parsed_value = int(value)
+        return parsed_value
+    except ValueError:
+        warnings.warn(f"{value!r} is not a valid integer")
+        return None
+
+
 def parse_total_slots(parsed_udevadm: dict[str, str]) -> int | None:
     total = parsed_udevadm.get(MEMORY_SLOTS_FIELD)
     if total is None:
         warnings.warn("Could not find total memory slots in udevadm")
         return None
 
-    # TODO: int() raises ValueError on a non-numeric value; None + warning instead.
-    return int(total)
+    return parse_int(total)
 
 
 def parse_memory_channel(memory_field: str | None) -> str | None:
@@ -136,8 +144,7 @@ def parse_slot(parsed_udevadm: dict[str, str], slot_index: int) -> MemoryModule 
     if memory_size is None:
         return None
 
-    # TODO: int() raises ValueError on a non-numeric SIZE or SPEED; handle like the total.
-    memory_size = int(memory_size)
+    memory_size = parse_int(memory_size)
     memory_locator = parsed_udevadm.get(f"{MEMORY_DEVICE_PREFIX}{slot_index}_{LOCATOR_FIELD_SUFFIX}")
     bank_locator = parsed_udevadm.get(f"{MEMORY_DEVICE_PREFIX}{slot_index}_{BANK_LOCATOR_FIELD_SUFFIX}")
     memory_type = parsed_udevadm.get(f"{MEMORY_DEVICE_PREFIX}{slot_index}_{TYPE_FIELD_SUFFIX}")
@@ -147,7 +154,7 @@ def parse_slot(parsed_udevadm: dict[str, str], slot_index: int) -> MemoryModule 
         memory_type = None
 
     if memory_speed is not None:
-        memory_speed = int(memory_speed)
+        memory_speed = parse_int(memory_speed)
 
     memory_channel = parse_memory_channel(bank_locator)
     if memory_channel is None:
