@@ -42,6 +42,12 @@ The Overview page shows, in one screen:
 
 ### Processes page
 
+<div align="center">
+
+![Screenshot of the kasys Processes page](docs/images/processes.png)
+
+</div>
+
 Every process but the kernel's own threads:
 
 - **Two views** — one row per process, or **Apps**: one row per program, with its processes summed up and listed on a click
@@ -51,16 +57,23 @@ Every process but the kernel's own threads:
 
 ### Hardware page
 
+<div align="center">
+
+![Screenshot of the kasys Hardware page](docs/images/hardware.png)
+
+</div>
+
 The physical parts, one drawing for each:
 
 - **Processor** — model, cores / threads, clock driver, power profile, temperature, clock
-- **Graphics** — model, VRAM, driver, PCIe link, temperatures, clock, fan, power
+- **Graphics** — model, VRAM, driver, Mesa version, PCIe link, temperatures, fan, power
 - **Memory** — size, type, speed, channels, and which slots are filled
 - **Storage** — every disk: model, size, filesystem, usage, temperature, health and powered-on hours, plus wear and total written on NVMe
 - **Motherboard** — model, vendor, BIOS version and date, boot mode
 - **Display** — monitor, diagonal, resolution, refresh rate, connector
 
-"Copy hardware specs" puts all of it on the clipboard as plain text.
+"Copy hardware specs" puts the parts list on the clipboard as plain text, without
+live values such as temperatures and clocks.
 
 ### System page
 
